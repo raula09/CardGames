@@ -43,4 +43,5 @@ public sealed record BuraPublicView(
     int? WinningSeatIndex,
     Team? WinningTeam,
     bool IsDraw,
-    int LastHandAwardedRounds = 0) : IGamePublicView;
+    int LastHandAwardedRounds = 0,
+    int HandSize = 3) : IGamePublicView;

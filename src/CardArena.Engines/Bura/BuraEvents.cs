@@ -10,7 +10,7 @@ public sealed record BuraHandStartedEvent(
     Card VisibleTrumpCard,
     int LeaderSeatIndex);
 
-/// <summary>Raised when a player plays 1 to 3 cards into the current trick.</summary>
+/// <summary>Raised when a player plays 1 to 5 cards into the current trick.</summary>
 public sealed record BuraCardsPlayedEvent(
     int SeatIndex,
     IReadOnlyList<Card> Cards,

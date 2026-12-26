@@ -17,7 +17,6 @@ public sealed class BuraBotStrategy : IBotStrategy<BuraAction>
     private const int HardMaxRollouts = 48;
     private const int HardTimeBudgetMs = 200;
     private const int HardLookaheadTricks = 2;
-    private const int HandSize = 3;
 
     private static readonly Card[] Deck36 = BuildDeck36();
 
@@ -763,6 +762,7 @@ public sealed class BuraBotStrategy : IBotStrategy<BuraAction>
         return combo switch
         {
             BuraCombinationType.Bura => 100.0,
+            BuraCombinationType.FourOfAKind => 18.0 + (strength * 0.4) - (trumps * 1.5),
             BuraCombinationType.Molodka => 16.0 + (strength * 0.4),
             BuraCombinationType.ThreeOfAKind => 14.0 + (strength * 0.4) - (trumps * 1.5),
             BuraCombinationType.PairSameSuit when trumps == 2 => 10.0 + (strength * 0.5),
@@ -857,6 +857,7 @@ public sealed class BuraBotStrategy : IBotStrategy<BuraAction>
         return new SimState
         {
             SeatCount = seatCount,
+            HandSize = publicView.HandSize,
             ViewerSeatIndex = viewerSeat,
             ActiveSeat = viewerSeat,
             Hands = hands,
@@ -882,7 +883,7 @@ public sealed class BuraBotStrategy : IBotStrategy<BuraAction>
             {
                 var seat = (winner + offset) % sim.SeatCount;
 
-                if (sim.Hands[seat].Count < HandSize)
+                if (sim.Hands[seat].Count < sim.HandSize)
                 {
                     sim.Hands[seat].Add(sim.Deck[deckIndex++]);
                     dealt = true;
@@ -1161,6 +1162,8 @@ public sealed class BuraBotStrategy : IBotStrategy<BuraAction>
     {
         public required int SeatCount { get; init; }
 
+        public required int HandSize { get; init; }
+
         public required int ViewerSeatIndex { get; init; }
 
         public required int ActiveSeat { get; set; }
@@ -1185,6 +1188,7 @@ public sealed class BuraBotStrategy : IBotStrategy<BuraAction>
             => new()
             {
                 SeatCount = SeatCount,
+                HandSize = HandSize,
                 ViewerSeatIndex = ViewerSeatIndex,
                 ActiveSeat = ActiveSeat,
                 Hands = Hands.Select(hand => new List<Card>(hand)).ToArray(),

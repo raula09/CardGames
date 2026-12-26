@@ -9,7 +9,14 @@ import {
 } from 'react';
 import { useAnimate, usePresence, useReducedMotion } from 'motion/react';
 
-import { EASE_IN_OUT, EASE_OUT, PLAY_DURATION, SWEEP_DURATION } from '../motion/timing.js';
+import { usePreferencesStore } from '../../preferences/usePreferencesStore.js';
+import {
+  EASE_IN_OUT,
+  EASE_OUT,
+  PLAY_DURATION,
+  SWEEP_DURATION,
+  getScaledDuration,
+} from '../motion/timing.js';
 
 /**
  * @typedef {Object} TableGeometry
@@ -131,6 +138,11 @@ export function FlyCard({
   const [scope, animate] = useAnimate();
   const [isPresent, safeToRemove] = usePresence();
   const reduceMotion = useReducedMotion();
+  const animationSpeed = usePreferencesStore((state) => state.animationSpeed);
+  // The OS preference and the app preference are independent: either one kills the flight.
+  const effectivelyReduced = Boolean(reduceMotion) || animationSpeed === 'reduced';
+  const flightDuration = getScaledDuration(duration, animationSpeed);
+  const sweepDuration = getScaledDuration(SWEEP_DURATION, animationSpeed);
   const exitToRef = useRef(exitTo);
 
   useEffect(() => {
@@ -146,7 +158,7 @@ export function FlyCard({
     const offset = measureOffset(geometry, from, el);
     el.style.opacity = '0';
 
-    if (reduceMotion) {
+    if (effectivelyReduced) {
       animate(el, { opacity: [0, 1] }, { delay: 0, duration: 0.18, ease: EASE_OUT });
     } else if (offset) {
       // `motion` 12.43 animates full transform strings more reliably than shorthand props
@@ -160,7 +172,12 @@ export function FlyCard({
           ],
           opacity: [0, 1, 1],
         },
-        { delay, duration, ease: EASE_OUT, opacity: { delay, duration: duration * 0.28 } },
+        {
+          delay,
+          duration: flightDuration,
+          ease: EASE_OUT,
+          opacity: { delay, duration: flightDuration * 0.28 },
+        },
       );
     } else {
       animate(
@@ -189,7 +206,7 @@ export function FlyCard({
 
     let controls;
 
-    if (reduceMotion) {
+    if (effectivelyReduced) {
       controls = animate(el, { opacity: 0 }, { duration: 0.15, ease: EASE_OUT });
     } else if (offset) {
       controls = animate(
@@ -201,7 +218,7 @@ export function FlyCard({
           ],
           opacity: [1, 1, 0],
         },
-        { duration: SWEEP_DURATION, ease: EASE_IN_OUT },
+        { duration: sweepDuration, ease: EASE_IN_OUT },
       );
     } else {
       controls = animate(
@@ -212,7 +229,7 @@ export function FlyCard({
     }
 
     controls.then(() => safeToRemove?.());
-  }, [isPresent, animate, geometry, safeToRemove, scope, reduceMotion]);
+  }, [isPresent, animate, geometry, safeToRemove, scope, effectivelyReduced, sweepDuration]);
 
   return (
     <div ref={scope} className={className} style={style} data-testid={testId}>

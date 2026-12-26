@@ -107,7 +107,7 @@ public static class BuraCardRules
         ArgumentNullException.ThrowIfNull(challenger);
         ArgumentNullException.ThrowIfNull(defender);
 
-        if (challenger.Count != defender.Count || challenger.Count is < 1 or > 3)
+        if (challenger.Count != defender.Count || challenger.Count is < 1 or > 5)
         {
             return false;
         }
@@ -117,8 +117,7 @@ public static class BuraCardRules
             1 => CardBeats(challenger[0], defender[0], trumpSuit),
             2 => (CardBeats(challenger[0], defender[0], trumpSuit) && CardBeats(challenger[1], defender[1], trumpSuit))
                  || (CardBeats(challenger[0], defender[1], trumpSuit) && CardBeats(challenger[1], defender[0], trumpSuit)),
-            3 => BeatsAllThree(challenger, defender, trumpSuit),
-            _ => false,
+            _ => BeatsAll(challenger, defender, trumpSuit, challengerIndex: 0, usedDefenderMask: 0),
         };
     }
 
@@ -129,7 +128,7 @@ public static class BuraCardRules
     {
         ArgumentNullException.ThrowIfNull(cards);
 
-        if (cards.Count is < 1 or > 3)
+        if (cards.Count is < 1 or > 5)
         {
             return null;
         }
@@ -164,7 +163,16 @@ public static class BuraCardRules
                 : null;
         }
 
-        var allSameSuit = cards[1].Suit!.Value == firstSuit && cards[2].Suit!.Value == firstSuit;
+        var allSameSuit = true;
+
+        for (var i = 1; i < cards.Count; i++)
+        {
+            if (cards[i].Suit!.Value != firstSuit)
+            {
+                allSameSuit = false;
+                break;
+            }
+        }
 
         if (allSameSuit)
         {
@@ -173,25 +181,44 @@ public static class BuraCardRules
                 : BuraCombinationType.Molodka;
         }
 
-        var firstRank = cards[0].Rank!.Value;
-        var allSameRank = cards[1].Rank!.Value == firstRank && cards[2].Rank!.Value == firstRank;
+        if (cards.Count is 3 or 4)
+        {
+            var firstRank = cards[0].Rank!.Value;
+            var allSameRank = true;
 
-        return allSameRank ? BuraCombinationType.ThreeOfAKind : null;
+            for (var i = 1; i < cards.Count; i++)
+            {
+                if (cards[i].Rank!.Value != firstRank)
+                {
+                    allSameRank = false;
+                    break;
+                }
+            }
+
+            if (allSameRank)
+            {
+                return cards.Count == 3
+                    ? BuraCombinationType.ThreeOfAKind
+                    : BuraCombinationType.FourOfAKind;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
-    /// Returns <c>true</c> when <paramref name="hand"/> is a Bura hand (3 trump cards).
+    /// Returns <c>true</c> when <paramref name="hand"/> is a Bura hand (a full hand of trump cards).
     /// </summary>
-    public static bool IsBuraHand(IReadOnlyList<Card> hand, Suit trumpSuit)
+    public static bool IsBuraHand(IReadOnlyList<Card> hand, Suit trumpSuit, int handSize = 3)
     {
         ArgumentNullException.ThrowIfNull(hand);
 
-        if (hand.Count != 3)
+        if (handSize <= 0 || hand.Count != handSize)
         {
             return false;
         }
 
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < handSize; i++)
         {
             var card = hand[i];
 
@@ -205,7 +232,7 @@ public static class BuraCardRules
     }
 
     /// <summary>
-    /// Enumerates every valid 1-, 2-, or 3-card leading play from <paramref name="hand"/>.
+    /// Enumerates every valid 1- to 5-card leading play from <paramref name="hand"/>.
     /// </summary>
     public static IReadOnlyList<BuraAction> GenerateLegalLeadCardPlays(IReadOnlyList<Card> hand, Suit trumpSuit)
     {
@@ -213,58 +240,20 @@ public static class BuraCardRules
 
         var plays = new List<BuraAction>();
         var seen = new HashSet<BuraAction>();
-        var count = hand.Count;
+        var maxSize = Math.Min(5, hand.Count);
+        var buffer = new Card[maxSize];
 
-        for (var i = 0; i < count; i++)
+        for (var size = 1; size <= maxSize; size++)
         {
-            var single = BuraAction.Play(hand[i]);
-
-            if (seen.Add(single))
-            {
-                plays.Add(single);
-            }
-        }
-
-        for (var i = 0; i < count; i++)
-        {
-            for (var j = i + 1; j < count; j++)
-            {
-                Card[] pair = [hand[i], hand[j]];
-
-                if (ClassifyLeadCombination(pair, trumpSuit) is not null)
-                {
-                    var action = BuraAction.Play(pair);
-
-                    if (seen.Add(action))
-                    {
-                        plays.Add(action);
-                    }
-                }
-            }
-        }
-
-        if (count >= 3)
-        {
-            for (var i = 0; i < count; i++)
-            {
-                for (var j = i + 1; j < count; j++)
-                {
-                    for (var k = j + 1; k < count; k++)
-                    {
-                        Card[] triple = [hand[i], hand[j], hand[k]];
-
-                        if (ClassifyLeadCombination(triple, trumpSuit) is not null)
-                        {
-                            var action = BuraAction.Play(triple);
-
-                            if (seen.Add(action))
-                            {
-                                plays.Add(action);
-                            }
-                        }
-                    }
-                }
-            }
+            CollectCombinations(
+                hand,
+                size,
+                startIndex: 0,
+                depth: 0,
+                buffer,
+                filter: size >= 2 ? cards => ClassifyLeadCombination(cards, trumpSuit) is not null : null,
+                plays,
+                seen);
         }
 
         return plays.AsReadOnly();
@@ -278,72 +267,92 @@ public static class BuraCardRules
     {
         ArgumentNullException.ThrowIfNull(hand);
 
-        if (requiredCount is < 1 or > 3 || requiredCount > hand.Count)
+        if (requiredCount is < 1 or > 5 || requiredCount > hand.Count)
         {
             return Array.Empty<BuraAction>();
         }
 
         var plays = new List<BuraAction>();
         var seen = new HashSet<BuraAction>();
-        var count = hand.Count;
+        var buffer = new Card[requiredCount];
 
-        if (requiredCount == 1)
+        CollectCombinations(
+            hand,
+            requiredCount,
+            startIndex: 0,
+            depth: 0,
+            buffer,
+            filter: null,
+            plays,
+            seen);
+
+        return plays.AsReadOnly();
+    }
+
+    private static void CollectCombinations(
+        IReadOnlyList<Card> hand,
+        int targetSize,
+        int startIndex,
+        int depth,
+        Card[] buffer,
+        Func<Card[], bool>? filter,
+        List<BuraAction> plays,
+        HashSet<BuraAction> seen)
+    {
+        if (depth == targetSize)
         {
-            for (var i = 0; i < count; i++)
+            var subset = new Card[targetSize];
+            Array.Copy(buffer, subset, targetSize);
+
+            if (filter is null || filter(subset))
             {
-                var action = BuraAction.Play(hand[i]);
+                var action = BuraAction.Play(subset);
 
                 if (seen.Add(action))
                 {
                     plays.Add(action);
                 }
             }
+
+            return;
         }
-        else if (requiredCount == 2)
+
+        var remainingNeeded = targetSize - depth;
+
+        for (var i = startIndex; i <= hand.Count - remainingNeeded; i++)
         {
-            for (var i = 0; i < count; i++)
-            {
-                for (var j = i + 1; j < count; j++)
-                {
-                    var action = BuraAction.Play(hand[i], hand[j]);
-
-                    if (seen.Add(action))
-                    {
-                        plays.Add(action);
-                    }
-                }
-            }
+            buffer[depth] = hand[i];
+            CollectCombinations(hand, targetSize, i + 1, depth + 1, buffer, filter, plays, seen);
         }
-        else
-        {
-            for (var i = 0; i < count; i++)
-            {
-                for (var j = i + 1; j < count; j++)
-                {
-                    for (var k = j + 1; k < count; k++)
-                    {
-                        var action = BuraAction.Play(hand[i], hand[j], hand[k]);
-
-                        if (seen.Add(action))
-                        {
-                            plays.Add(action);
-                        }
-                    }
-                }
-            }
-        }
-
-        return plays.AsReadOnly();
     }
 
-    private static bool BeatsAllThree(IReadOnlyList<Card> challenger, IReadOnlyList<Card> defender, Suit trumpSuit)
+    private static bool BeatsAll(
+        IReadOnlyList<Card> challenger,
+        IReadOnlyList<Card> defender,
+        Suit trumpSuit,
+        int challengerIndex,
+        int usedDefenderMask)
     {
-        // Check all 6 permutations of defender indices (a, b, c).
-        return (CardBeats(challenger[0], defender[0], trumpSuit) && CardBeats(challenger[1], defender[1], trumpSuit) && CardBeats(challenger[2], defender[2], trumpSuit))
-               || (CardBeats(challenger[0], defender[0], trumpSuit) && CardBeats(challenger[1], defender[2], trumpSuit) && CardBeats(challenger[2], defender[1], trumpSuit))
-               || (CardBeats(challenger[0], defender[1], trumpSuit) && CardBeats(challenger[1], defender[0], trumpSuit) && CardBeats(challenger[2], defender[2], trumpSuit))
-               || (CardBeats(challenger[0], defender[1], trumpSuit) && CardBeats(challenger[1], defender[2], trumpSuit) && CardBeats(challenger[2], defender[0], trumpSuit))
-               || (CardBeats(challenger[0], defender[2], trumpSuit) && CardBeats(challenger[1], defender[0], trumpSuit) && CardBeats(challenger[2], defender[1], trumpSuit))
-               || (CardBeats(challenger[0], defender[2], trumpSuit) && CardBeats(challenger[1], defender[1], trumpSuit) && CardBeats(challenger[2], defender[0], trumpSuit));
+        if (challengerIndex == challenger.Count)
+        {
+            return true;
+        }
+
+        var card = challenger[challengerIndex];
+
+        for (var d = 0; d < defender.Count; d++)
+        {
+            var bit = 1 << d;
+
+            if ((usedDefenderMask & bit) == 0 && CardBeats(card, defender[d], trumpSuit))
+            {
+                if (BeatsAll(challenger, defender, trumpSuit, challengerIndex + 1, usedDefenderMask | bit))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }

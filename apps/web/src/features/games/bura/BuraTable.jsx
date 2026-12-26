@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 
 import {
@@ -7,11 +8,15 @@ import {
   hasLegalAction,
   useBuraTableStore,
 } from '../../table/store/useBuraTableStore.js';
+import { useConnectionStore } from '../../table/store/useConnectionStore.js';
+import { useT } from '../../i18n/translations.js';
+import { playSound } from '../../audio/soundEngine.js';
 import BuraCard, { getSuitSymbol } from './BuraCard.jsx';
 import useTrickPresentation from './useTrickPresentation.js';
-import AnimatedNumber from '../../table/components/AnimatedNumber.jsx';
 import DeckStack from '../../table/components/DeckStack.jsx';
 import SeatPlate from '../../table/components/SeatPlate.jsx';
+import TableShell from '../../table/components/TableShell.jsx';
+import ResultsPanel from '../../shared/components/ResultsPanel.jsx';
 import {
   FlyCard,
   TableGeometryProvider,
@@ -44,17 +49,29 @@ const POSITIONS_BY_OTHER_COUNT = {
 };
 
 /**
+ * Formats the end reason label for a completed Bura hand.
+ *
+ * @param {string | null | undefined} reason Server hand-end reason enum value.
+ * @param {number | null | undefined} handSize Hand size configured for the table.
+ * @returns {string} Human-readable end reason.
+ */
+function getEndReasonLabel(reason, handSize) {
+  if (reason === 'BuraDeclared') {
+    return `Bura! (${handSize ?? 3} trumps)`;
+  }
+
+  return END_REASON_LABELS[reason] ?? reason ?? 'Hand finished';
+}
+
+/**
  * @param {object} publicView Server BuraPublicView payload.
  * @returns {string} Human-readable mode label.
  */
 function getModeLabel(publicView) {
-  if (publicView.isTeamMode) {
-    return '2v2 Co-op';
-  }
-
   const count = publicView.seats?.seats?.length ?? 2;
+  const baseMode = publicView.isTeamMode ? '2v2 Co-op' : count === 3 ? '3-Player' : '1v1';
 
-  return count === 3 ? '3-Player' : '1v1';
+  return publicView.handSize ? `${baseMode} · ${publicView.handSize}-Card` : baseMode;
 }
 
 /**
@@ -157,7 +174,6 @@ export default function BuraTable() {
  *
  * @param {Object} props
  * @param {{ seatIndex: number, displayName: string, isBot?: boolean, team?: string | null }} props.seat Seat.
- * @param {string} props.position Felt position (`top` | `left` | `right`).
  * @param {boolean} props.isActive Seat is currently acting.
  * @param {boolean} props.isPartner Seat is the viewer's team-mate.
  * @param {'ally' | 'opponent' | 'neutral'} props.teamRole Team alignment for colour coding.
@@ -170,7 +186,6 @@ export default function BuraTable() {
  */
 function OpponentSeat({
   seat,
-  position,
   isActive,
   isPartner,
   teamRole,
@@ -185,7 +200,7 @@ function OpponentSeat({
   return (
     <div
       data-testid={`seat-panel-${seat.seatIndex}`}
-      className={`table-seat table-seat-${position} ${isActive ? 'is-active' : ''}`}
+      className={`flex flex-col items-center gap-1 ${isActive ? 'is-active' : ''}`}
     >
       <SeatPlate
         seat={seat}
@@ -222,7 +237,7 @@ function OpponentSeat({
 }
 
 /**
- * Animated trick area: plays fly in from their seat, the winner glows, and the completed trick
+ * Animated trick area: plays fly in from their seat, the winner is marked, and the completed trick
  * is swept to the winner after a short hold.
  *
  * @param {Object} props
@@ -306,9 +321,9 @@ function LastTrickPanel({ trick, seatName, trumpSuit }) {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
     >
-      <div className="text-[10px] font-medium text-white/70">
+      <div className="text-[10px] font-medium text-zinc-400">
         Last trick #{trick.trickNumber}:{' '}
-        <span className="font-semibold text-amber-200">{seatName(trick.winnerSeatIndex)}</span>{' '}
+        <span className="font-semibold text-zinc-100">{seatName(trick.winnerSeatIndex)}</span>{' '}
         won +{trick.points} pts
       </div>
       <div className="mt-1.5 flex items-center gap-1">
@@ -327,6 +342,7 @@ function LastTrickPanel({ trick, seatName, trumpSuit }) {
  * @returns {import('react').JSX.Element}
  */
 function BuraTableScene({ view }) {
+  const t = useT();
   const selectedCards = useBuraTableStore((state) => state.selectedCards);
   const isSubmitting = useBuraTableStore((state) => state.isSubmitting);
   const isCreating = useBuraTableStore((state) => state.isCreating);
@@ -337,12 +353,14 @@ function BuraTableScene({ view }) {
   const submitSpecialAction = useBuraTableStore((state) => state.submitSpecialAction);
   const playAgain = useBuraTableStore((state) => state.playAgain);
   const leaveTable = useBuraTableStore((state) => state.leaveTable);
+  const connectionStatus = useConnectionStore((state) => state.status);
 
   const publicView = view.publicView;
   const viewerSeatIndex = view.viewerSeatIndex;
   const seats = useMemo(() => publicView.seats?.seats ?? [], [publicView.seats]);
   const seatCount = Math.max(seats.length, 2);
   const viewerSeat = seats.find((s) => s.seatIndex === viewerSeatIndex);
+  const viewerTeam = viewerSeat?.team;
   const legalActions = view.legalActions ?? [];
   const completedTricks = publicView.completedTricks ?? [];
   const currentTrick = publicView.currentTrick ?? [];
@@ -350,6 +368,13 @@ function BuraTableScene({ view }) {
   const handKey = `${view.tableId}:${publicView.handNumber}`;
   const resolving = useTrickPresentation(completedTricks, handKey);
   const viewerAnchorRef = useTableAnchor(`seat-${viewerSeatIndex}`);
+
+  // A soft chime whenever a trick is settled: the felt shows it, the ear confirms it.
+  useEffect(() => {
+    if (resolving) {
+      playSound('trick');
+    }
+  }, [resolving]);
 
   // The first render of each hand plays the full round-robin deal from the deck.
   const [dealtHandKey, setDealtHandKey] = useState(/** @type {string | null} */ (null));
@@ -390,7 +415,7 @@ function BuraTableScene({ view }) {
   const playableKeys = new Set(
     legalActions
       .filter((a) => a.kind === 'PlayCards')
-      .flatMap((a) => [a.card1, a.card2, a.card3].filter(Boolean).map(getCardKey)),
+      .flatMap((a) => [a.card1, a.card2, a.card3, a.card4, a.card5].filter(Boolean).map(getCardKey)),
   );
 
   const otherSeats = [];
@@ -441,7 +466,7 @@ function BuraTableScene({ view }) {
 
   const activeSeat = seats.find((s) => s.seatIndex === publicView.activeSeatIndex);
   const viewerPoints = publicView.isTeamMode
-    ? (publicView.handPointsByTeam?.[viewerSeat?.team] ?? 0)
+    ? (publicView.handPointsByTeam?.[viewerTeam] ?? 0)
     : readSeatValue(publicView.handPointsBySeat, viewerSeatIndex);
 
   const trumpSymbol = getSuitSymbol(publicView.trumpSuit);
@@ -454,6 +479,15 @@ function BuraTableScene({ view }) {
   const centerPlays = showingLive ? currentTrick : resolving ? (resolving.plays ?? []) : [];
   const centerTrickNumber = showingLive ? completedTricks.length + 1 : completedTricks.length;
   const centerWinner = !showingLive && resolving ? resolving.winnerSeatIndex : null;
+
+  const statusState =
+    connectionStatus === 'disconnected'
+      ? 'disconnected'
+      : connectionStatus === 'reconnecting' || connectionStatus === 'connecting'
+        ? 'reconnecting'
+        : isMyTurn
+          ? 'my_turn'
+          : 'waiting';
 
   const turnStatusText = isGameOver
     ? 'Game Over'
@@ -488,6 +522,27 @@ function BuraTableScene({ view }) {
   const outcome = isGameOver ? getOutcome(publicView, viewerSeatIndex, seats) : null;
   const handDisabled = !isMyTurn || isDoubleResponse || isSubmitting;
 
+  // Warm triad once, when the viewer actually wins the hand/match.
+  const viewerWon = Boolean(isGameOver && outcome?.won);
+  useEffect(() => {
+    if (viewerWon) {
+      playSound('win');
+    }
+  }, [viewerWon]);
+
+  // Score breakdown for the results panel: one row per seat (points then match score).
+  const resultRows = seats.map((seat) => ({
+    key: seat.seatIndex,
+    name: seat.displayName,
+    points: publicView.isTeamMode
+      ? (publicView.handPointsByTeam?.[seat.team] ?? 0)
+      : readSeatValue(publicView.handPointsBySeat, seat.seatIndex),
+    score: publicView.isTeamMode
+      ? (publicView.matchScoresByTeam?.[seat.team] ?? 0)
+      : readSeatValue(publicView.matchScoresBySeat, seat.seatIndex),
+    isViewer: seat.seatIndex === viewerSeatIndex,
+  }));
+
   /** @param {{ suit: string, rank: string }} card */
   const quickPlay = (card) => {
     if (
@@ -498,398 +553,426 @@ function BuraTableScene({ view }) {
       return;
     }
     submitPlaySelected([card]);
+    playSound('play');
   };
 
-  return (
-    <div className="table-room h-dvh overflow-hidden text-slate-100">
-      <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-2 px-3 py-2 sm:gap-2.5 sm:px-5 sm:py-3">
-        <header className="glass-bar shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
-          <div className="flex items-center gap-3">
-            <button type="button" onClick={leaveTable} className="btn-ghost">
-              <span aria-hidden="true">← </span>Back to Lobby
-            </button>
-            <div>
-              <h1 className="font-display text-lg font-bold tracking-wide text-amber-100">
-                Bura <span className="text-amber-300/70">·</span> {getModeLabel(publicView)}
-              </h1>
-              <p className="text-[11px] uppercase tracking-[0.18em] text-white/45">
-                Round #{publicView.handNumber} · First to {publicView.targetMatchScore}
-              </p>
-            </div>
-          </div>
+  /**
+   * Renders an opponent seat into one of TableShell's felt slots.
+   *
+   * @param {object | null} seat Seat to render.
+   * @returns {import('react').JSX.Element | null} Seat element.
+   */
+  const renderOpponentSeat = (seat) => {
+    if (!seat) {
+      return null;
+    }
 
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <div className="hud-chip tabular-nums" data-testid="bura-match-score">
-              <span className="text-white/55">Match (to {publicView.targetMatchScore}):</span>
-              <span className="font-semibold text-emerald-200">{matchScoreSummary}</span>
-            </div>
+    const isPartner = Boolean(publicView.isTeamMode && viewerTeam && seat.team === viewerTeam);
 
-            <div className="hud-chip tabular-nums">
-              <span className="hud-coin" aria-hidden="true" />
-              <span className="text-white/55">Stake:</span>
-              <span className="font-semibold tabular-nums text-amber-200" data-testid="bura-stake">
-                {publicView.currentStake} (
-                {stakeMultiplier > 1
-                  ? `${stakeMultiplierLabel} · ${stakeMultiplier}x`
-                  : `${stakeMultiplier}x`}
-                )
-              </span>
-            </div>
+    return (
+      <OpponentSeat
+        key={seat.seatIndex}
+        seat={seat}
+        isActive={publicView.activeSeatIndex === seat.seatIndex && !isGameOver}
+        isPartner={isPartner}
+        teamRole={publicView.isTeamMode ? (isPartner ? 'ally' : 'opponent') : 'neutral'}
+        showTeam={publicView.isTeamMode}
+        points={readSeatValue(publicView.handPointsBySeat, seat.seatIndex)}
+        tricksWon={tricksWonBySeat[seat.seatIndex] ?? 0}
+        cardCount={readSeatValue(publicView.handCountsBySeat, seat.seatIndex)}
+        getEntryDelay={getEntryDelay}
+      />
+    );
+  };
 
-            <div className="hud-chip">
-              <span className="text-white/55">Trump:</span>
-              <span
-                data-testid="bura-trump"
-                className={`font-semibold ${trumpIsRed ? 'text-rose-300' : 'text-white'}`}
-              >
-                {trumpSymbol} {publicView.trumpSuit}
-              </span>
-            </div>
+  const slotFor = (position) => {
+    const index = positions.indexOf(position);
+    return index >= 0 ? (otherSeats[index] ?? null) : null;
+  };
 
-            <div className="hud-chip tabular-nums">
-              <span className="text-white/55">Deck:</span>
-              <span className="font-semibold tabular-nums text-white" data-testid="bura-deck-count">
-                {publicView.deckRemainingCount}
-              </span>
-            </div>
-
-            {publicView.isTeamMode && publicView.handPointsByTeam ? (
-              <div data-testid="bura-team-scores" className="hud-chip tabular-nums">
-                <span className="text-white/55">Teams:</span>
-                <span
-                  className={`font-semibold ${
-                    viewerSeat?.team === 'TeamA' ? 'text-emerald-300' : 'text-amber-200/85'
-                  }`}
-                >
-                  TeamA {publicView.handPointsByTeam.TeamA ?? 0}
-                </span>
-                <span className="text-white/30">·</span>
-                <span
-                  className={`font-semibold ${
-                    viewerSeat?.team === 'TeamB' ? 'text-emerald-300' : 'text-amber-200/85'
-                  }`}
-                >
-                  TeamB {publicView.handPointsByTeam.TeamB ?? 0}
-                </span>
-              </div>
-            ) : null}
-          </div>
-        </header>
-
-        <main className="table-rim relative min-h-0 flex-1">
-          <div className="table-felt">
-            <div className="felt-logo" aria-hidden="true">
-              <span>{trumpSymbol}</span>
-              CardArena
-            </div>
-
-            {otherSeats.map((seat, i) => {
-              const isPartner = Boolean(
-                publicView.isTeamMode && viewerSeat?.team && seat.team === viewerSeat.team,
-              );
-              return (
-                <OpponentSeat
-                  key={seat.seatIndex}
-                  seat={seat}
-                  position={positions[i] ?? 'top'}
-                  isActive={publicView.activeSeatIndex === seat.seatIndex && !isGameOver}
-                  isPartner={isPartner}
-                  teamRole={
-                    publicView.isTeamMode ? (isPartner ? 'ally' : 'opponent') : 'neutral'
-                  }
-                  showTeam={publicView.isTeamMode}
-                  points={readSeatValue(publicView.handPointsBySeat, seat.seatIndex)}
-                  tricksWon={tricksWonBySeat[seat.seatIndex] ?? 0}
-                  cardCount={readSeatValue(publicView.handCountsBySeat, seat.seatIndex)}
-                  getEntryDelay={getEntryDelay}
-                />
-              );
-            })}
-
-            <div className="deck-anchor">
-              <DeckStack
-                count={publicView.deckRemainingCount}
-                trumpCard={publicView.visibleTrumpCard ?? null}
-              />
-            </div>
-
-            {lastCompletedTrick && !resolving ? (
-              <div className="last-trick-anchor">
-                <LastTrickPanel
-                  trick={lastCompletedTrick}
-                  seatName={seatName}
-                  trumpSuit={publicView.trumpSuit}
-                />
-              </div>
-            ) : null}
-
-            <TrickArea
-              plays={centerPlays}
-              trickNumber={centerTrickNumber}
-              winnerSeatIndex={centerWinner}
-              resolving={showingLive ? null : resolving}
-              seatName={seatName}
-              positionOf={positionOf}
-              trumpSuit={publicView.trumpSuit}
-              isLive={showingLive}
-            />
-
-            {centerPlays.length === 0 && !isGameOver && !isDoubleResponse ? (
-              <div className="felt-hint">
-                {publicView.phase === 'Lead' ? 'Waiting for lead card(s)' : 'No cards on table'}
-              </div>
-            ) : null}
-
-            <AnimatePresence>
-              {showRoundSummary ? (
-                <motion.div
-                  key={`round-summary-${handKey}`}
-                  role="status"
-                  data-testid="bura-round-summary"
-                  className="pointer-events-auto absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-amber-400/50 bg-slate-950/90 px-4 py-1.5 text-xs font-medium text-amber-100 shadow-lg"
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.25 }}
-                >
-                  Round #{publicView.handNumber - 1}: {previousRoundWinnerText} (
-                  {END_REASON_LABELS[publicView.lastHandEndReason] ?? publicView.lastHandEndReason})
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
-
-            <AnimatePresence>
-              {isDoubleResponse && (canAcceptDouble || canDeclineDouble) ? (
-                <motion.div
-                  key="double"
-                  role="region"
-                  aria-label="Double offer"
-                  className="felt-modal"
-                  initial={{ opacity: 0, scale: 0.94, y: 10 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-                >
-                  <div className="double-badge" aria-hidden="true">
-                    ×{pendingMultiplier}
-                  </div>
-                  <p className="text-sm font-semibold text-amber-200">
-                    {pendingMultiplierLabel} offered — worth {pendingMultiplier} rounds!
-                  </p>
-                  <div className="flex gap-2.5">
-                    <button
-                      type="button"
-                      disabled={!canAcceptDouble || isSubmitting}
-                      onClick={() => submitSpecialAction('AcceptDouble')}
-                      className="btn-gold"
-                    >
-                      Accept Double
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canDeclineDouble || isSubmitting}
-                      onClick={() => submitSpecialAction('DeclineDouble')}
-                      className="btn-danger"
-                    >
-                      Decline Double
-                    </button>
-                  </div>
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
-          </div>
-        </main>
-
-        <section aria-label="Your hand and actions" className="player-dock relative shrink-0">
-          {error ? (
-            <motion.div
-              role="alert"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25 }}
-              className="absolute bottom-full left-1/2 z-30 mb-2 max-w-md -translate-x-1/2 rounded-lg border border-rose-500/50 bg-rose-950/90 px-3 py-2 text-sm text-rose-200 shadow-lg backdrop-blur-sm"
-            >
-              {error}
-            </motion.div>
-          ) : null}
-
-          <div className="grid grid-cols-1 items-center gap-2 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 lg:flex-col lg:items-start lg:gap-1.5">
-              {viewerSeat ? (
-                <SeatPlate
-                  seat={viewerSeat}
-                  isActive={isMyTurn}
-                  teamRole={publicView.isTeamMode ? 'ally' : 'neutral'}
-                  showTeam={publicView.isTeamMode}
-                  points={viewerPoints}
-                  pointsLabel={publicView.isTeamMode ? 'team pts' : 'pts'}
-                  tricksWon={tricksWonBySeat[viewerSeatIndex] ?? 0}
-                  pointsTestId="bura-viewer-points"
-                />
-              ) : (
-                <span data-testid="bura-viewer-points">{viewerPoints}</span>
-              )}
-
-              <motion.div
-                key={turnStatusText}
-                data-testid="bura-turn-status"
-                className={`turn-banner ${isMyTurn ? 'is-mine' : ''}`}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25 }}
-              >
-                {turnStatusText}
-              </motion.div>
-            </div>
-
-            <div ref={viewerAnchorRef} className="hand-fan justify-self-center" aria-label="Your hand">
-              {view.hand.map((card, idx) => {
-                const key = getCardKey(card);
-                const selected = selectedCards.some((c) => getCardKey(c) === key);
-                const center = idx - (view.hand.length - 1) / 2;
-                const delay = getEntryDelay(viewerSeatIndex, idx);
-
-                return (
-                  <FlyCard
-                    key={key}
-                    from="deck"
-                    delay={delay}
-                    duration={DEAL_DURATION}
-                    fromScale={0.7}
-                    fromRotate={-20}
-                    className="hand-slot"
-                    style={{ zIndex: idx + 1 }}
-                  >
-                    <div
-                      style={{
-                        rotate: `${center * 4}deg`,
-                        translate: `0 ${Math.abs(center) * Math.abs(center) * 3}px`,
-                      }}
-                    >
-                      <BuraCard
-                        card={card}
-                        trumpSuit={publicView.trumpSuit}
-                        selected={selected}
-                        disabled={handDisabled}
-                        dimmed={isMyTurn && !isDoubleResponse && !playableKeys.has(key)}
-                        revealDelay={delay + DEAL_DURATION * 0.55}
-                        onClick={() => toggleCard(card)}
-                        onDoubleClick={() => quickPlay(card)}
-                      />
-                    </div>
-                  </FlyCard>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-col items-center gap-1.5 lg:items-end">
-              <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-end">
-                {publicView.requiredCardCount && isMyTurn && publicView.phase === 'Follow' ? (
-                  <span className="w-full text-center text-xs font-medium text-amber-300 lg:text-right">
-                    Select {publicView.requiredCardCount} card
-                    {publicView.requiredCardCount > 1 ? 's' : ''} to follow
-                  </span>
-                ) : null}
-
-                {selectedCards.length > 0 ? (
-                  <button type="button" onClick={clearSelection} className="btn-ghost">
-                    Clear
-                  </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  disabled={!canPlaySelected || isSubmitting}
-                  onClick={() => submitPlaySelected()}
-                  className={`btn-gold ${canPlaySelected && !isSubmitting ? 'is-ready' : ''}`}
-                >
-                  Play Selected
-                </button>
-
-                {canDeclareBura ? (
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => submitSpecialAction('DeclareBura')}
-                    className="btn-gold is-ready"
-                  >
-                    Declare Bura
-                  </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  disabled={!canDeclareStop || isSubmitting}
-                  onClick={() => submitSpecialAction('DeclareStop')}
-                  className="btn-outline-emerald"
-                >
-                  Stop (31+)
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!canOfferDouble || isSubmitting}
-                  onClick={() => submitSpecialAction('OfferDouble')}
-                  className="btn-outline-amber"
-                >
-                  Offer {nextMultiplierLabel} ({nextMultiplier}x)
-                </button>
-              </div>
-
-              <p className="hidden text-[11px] text-white/35 sm:block">
-                Tip: double-click a card to play it instantly.
-              </p>
-            </div>
-          </div>
-        </section>
+  const hudRight = (
+    <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-zinc-400">
+      <div data-testid="bura-match-score">
+        Match (to {publicView.targetMatchScore}):{' '}
+        <span className="font-medium text-zinc-100">{matchScoreSummary}</span>
       </div>
 
+      <span className="hud-divider" aria-hidden="true" />
+
+      <div>
+        Stake:{' '}
+        <span className="font-medium text-zinc-100" data-testid="bura-stake">
+          {publicView.currentStake} (
+          {stakeMultiplier > 1
+            ? `${stakeMultiplierLabel} · ${stakeMultiplier}x`
+            : `${stakeMultiplier}x`}
+          )
+        </span>
+      </div>
+
+      <span className="hud-divider" aria-hidden="true" />
+
+      <div>
+        Trump:{' '}
+        <span
+          data-testid="bura-trump"
+          className={trumpIsRed ? 'font-semibold text-rose-400' : 'font-semibold text-zinc-100'}
+        >
+          {trumpSymbol} {publicView.trumpSuit}
+        </span>
+      </div>
+
+      <span className="hud-divider" aria-hidden="true" />
+
+      <div>
+        Deck:{' '}
+        <span className="font-medium text-zinc-100" data-testid="bura-deck-count">
+          {publicView.deckRemainingCount}
+        </span>
+      </div>
+
+      {publicView.isTeamMode && publicView.handPointsByTeam ? (
+        <>
+          <span className="hud-divider" aria-hidden="true" />
+          <div data-testid="bura-team-scores" className="flex items-center gap-1.5">
+            <span>Teams:</span>
+            <span
+              className={
+                viewerTeam === 'TeamA'
+                  ? 'font-semibold text-emerald-300'
+                  : 'font-semibold text-amber-200/85'
+              }
+            >
+              TeamA {publicView.handPointsByTeam.TeamA ?? 0}
+            </span>
+            <span className="text-zinc-600">·</span>
+            <span
+              className={
+                viewerTeam === 'TeamB'
+                  ? 'font-semibold text-emerald-300'
+                  : 'font-semibold text-amber-200/85'
+              }
+            >
+              TeamB {publicView.handPointsByTeam.TeamB ?? 0}
+            </span>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+
+  const feltContent = (
+    <>
+      <div className="deck-anchor">
+        <DeckStack
+          count={publicView.deckRemainingCount}
+          trumpCard={publicView.visibleTrumpCard ?? null}
+        />
+      </div>
+
+      {lastCompletedTrick && !resolving ? (
+        <div className="last-trick-anchor">
+          <LastTrickPanel
+            trick={lastCompletedTrick}
+            seatName={seatName}
+            trumpSuit={publicView.trumpSuit}
+          />
+        </div>
+      ) : null}
+
+      <TrickArea
+        plays={centerPlays}
+        trickNumber={centerTrickNumber}
+        winnerSeatIndex={centerWinner}
+        resolving={showingLive ? null : resolving}
+        seatName={seatName}
+        positionOf={positionOf}
+        trumpSuit={publicView.trumpSuit}
+        isLive={showingLive}
+      />
+
+      {centerPlays.length === 0 && !isGameOver && !isDoubleResponse ? (
+        <div className="felt-hint">
+          {publicView.phase === 'Lead' ? 'Waiting for lead card(s)' : 'No cards on table'}
+        </div>
+      ) : null}
+
       <AnimatePresence>
-        {isGameOver && outcome ? (
+        {showRoundSummary ? (
           <motion.div
-            key="game-over"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+            key={`round-summary-${handKey}`}
+            role="status"
+            data-testid="bura-round-summary"
+            className="pointer-events-auto absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-lg border border-white/15 bg-[#13161b] px-3.5 py-1.5 text-xs font-medium text-zinc-200 shadow-lg"
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.25 }}
+          >
+            Round #{publicView.handNumber - 1}: {previousRoundWinnerText} (
+            {getEndReasonLabel(publicView.lastHandEndReason, publicView.handSize)})
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </>
+  );
+
+  // Portalled to <body>: the tilted felt is a transformed ancestor, which would otherwise
+  // become the containing block for fixed dialogs and alerts.
+  const overlays = createPortal(
+    <>
+      <AnimatePresence>
+        {error ? (
+          <motion.div
+            key="bura-error"
+            role="alert"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            transition={{ duration: 0.25 }}
+            className="fixed bottom-32 left-1/2 z-50 w-[min(92vw,28rem)] -translate-x-1/2 rounded-lg border border-rose-500/40 bg-[#1a1013] px-3 py-2 text-center text-sm text-rose-200 shadow-lg"
+          >
+            {error}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {isDoubleResponse && (canAcceptDouble || canDeclineDouble) ? (
+          <motion.div
+            key="double"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.3, delay: 0.4 }}
+            transition={{ duration: 0.2 }}
           >
             <motion.div
-              role="status"
-              data-testid="bura-game-over"
-              className={`result-card ${outcome.won ? 'is-win' : outcome.won === false ? 'is-loss' : ''}`}
-              initial={{ opacity: 0, scale: 0.94, y: 24 }}
+              role="region"
+              aria-label="Double offer"
+              className="felt-modal"
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 22, delay: 0.5 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 24 }}
             >
-              <div className="result-crest" aria-hidden="true">
-                {outcome.won ? '♛' : outcome.won === false ? '♠' : '♦'}
-              </div>
-              <h2 className="font-display text-2xl font-bold text-amber-100">{outcome.text}</h2>
-              <p className="text-sm text-white/70">
-                {END_REASON_LABELS[publicView.lastHandEndReason] ??
-                  publicView.lastHandEndReason ??
-                  'Hand finished'}
-              </p>
-              <p className="text-xs uppercase tracking-[0.2em] text-white/45">
-                Match score: <span className="text-emerald-200">{matchScoreSummary}</span>
-              </p>
-              <p className="text-xs uppercase tracking-[0.2em] text-white/45">
-                Your points: <span className="text-amber-200">{viewerPoints}</span> · Stake{' '}
-                <AnimatedNumber value={publicView.currentStake} className="text-amber-200" />
-              </p>
-              <div className="mt-2 flex flex-wrap justify-center gap-3">
-                <button type="button" disabled={isCreating} onClick={playAgain} className="btn-gold is-ready">
-                  Play Again
+              <h2 className="text-sm font-semibold text-zinc-100">
+                {pendingMultiplierLabel} offered — worth {pendingMultiplier} rounds!
+              </h2>
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  disabled={!canAcceptDouble || isSubmitting}
+                  onClick={() => submitSpecialAction('AcceptDouble')}
+                  className="btn-primary"
+                >
+                  Accept Double
                 </button>
-                <button type="button" onClick={leaveTable} className="btn-ghost">
-                  Back to Lobby
+                <button
+                  type="button"
+                  disabled={!canDeclineDouble || isSubmitting}
+                  onClick={() => submitSpecialAction('DeclineDouble')}
+                  className="btn-danger"
+                >
+                  Decline Double
                 </button>
               </div>
             </motion.div>
           </motion.div>
         ) : null}
       </AnimatePresence>
+
+      <AnimatePresence>
+        {isGameOver && outcome ? (
+          <motion.div
+            key="game-over"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3, delay: 0.4 }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 24 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 22, delay: 0.5 }}
+            >
+              <ResultsPanel
+                testId="bura-game-over"
+                title={outcome.text}
+                subtitle={getEndReasonLabel(publicView.lastHandEndReason, publicView.handSize)}
+                rows={resultRows}
+                summaryItems={[
+                  { label: 'Match score', value: matchScoreSummary },
+                  { label: 'Your points', value: viewerPoints },
+                  { label: 'Stake', value: publicView.currentStake },
+                ]}
+                primaryLabel="Play Again"
+                onPrimary={playAgain}
+                primaryDisabled={isCreating}
+                secondaryLabel="Back to Lobby"
+                onSecondary={leaveTable}
+                won={outcome.won}
+              />
+            </motion.div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </>,
+    document.body,
+  );
+
+  const viewerSeatContent = (
+    <>
+      {viewerSeat ? (
+        <SeatPlate
+          seat={viewerSeat}
+          isActive={isMyTurn}
+          teamRole={publicView.isTeamMode ? 'ally' : 'neutral'}
+          showTeam={publicView.isTeamMode}
+          points={viewerPoints}
+          pointsLabel={publicView.isTeamMode ? 'team pts' : 'pts'}
+          tricksWon={tricksWonBySeat[viewerSeatIndex] ?? 0}
+          pointsTestId="bura-viewer-points"
+        />
+      ) : (
+        <span data-testid="bura-viewer-points">{viewerPoints}</span>
+      )}
+
+      <div
+        data-testid="bura-turn-status"
+        className={`turn-status ${isMyTurn ? 'is-mine' : ''}`}
+      >
+        {turnStatusText}
+      </div>
+    </>
+  );
+
+  const handContent = (
+    <div
+      ref={viewerAnchorRef}
+      className="hand-fan"
+      aria-label="Your hand"
+      data-count={view.hand.length}
+    >
+      {view.hand.map((card, idx) => {
+        const key = getCardKey(card);
+        const selected = selectedCards.some((c) => getCardKey(c) === key);
+        const center = idx - (view.hand.length - 1) / 2;
+        const delay = getEntryDelay(viewerSeatIndex, idx);
+
+        return (
+          <FlyCard
+            key={key}
+            from="deck"
+            delay={delay}
+            duration={DEAL_DURATION}
+            fromScale={0.7}
+            fromRotate={-20}
+            className="hand-slot"
+            style={{ zIndex: idx + 1 }}
+          >
+            <div
+              style={{
+                rotate: `${center * 3.5}deg`,
+                translate: `0 ${Math.abs(center) * Math.abs(center) * 2.5}px`,
+              }}
+            >
+              <BuraCard
+                card={card}
+                trumpSuit={publicView.trumpSuit}
+                selected={selected}
+                disabled={handDisabled}
+                dimmed={isMyTurn && !isDoubleResponse && !playableKeys.has(key)}
+                revealDelay={delay + DEAL_DURATION * 0.55}
+                onClick={() => {
+                  toggleCard(card);
+                  playSound('select');
+                }}
+                onDoubleClick={() => quickPlay(card)}
+              />
+            </div>
+          </FlyCard>
+        );
+      })}
     </div>
+  );
+
+  const actionControls = (
+    <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-end">
+      {publicView.requiredCardCount && isMyTurn && publicView.phase === 'Follow' ? (
+        <span className="w-full text-center text-xs font-medium text-zinc-300 lg:text-right">
+          Select {publicView.requiredCardCount} card
+          {publicView.requiredCardCount > 1 ? 's' : ''} to follow — {t('beatOrDiscard')}
+        </span>
+      ) : null}
+
+      {selectedCards.length > 0 ? (
+        <button type="button" onClick={clearSelection} className="btn-ghost">
+          Clear
+        </button>
+      ) : null}
+
+      <button
+        type="button"
+        disabled={!canPlaySelected || isSubmitting}
+        onClick={() => {
+          submitPlaySelected();
+          playSound('play');
+        }}
+        className="btn-primary"
+      >
+        Play Selected
+      </button>
+
+      {canDeclareBura ? (
+        <button
+          type="button"
+          disabled={isSubmitting}
+          onClick={() => submitSpecialAction('DeclareBura')}
+          className="btn-primary"
+        >
+          Declare Bura
+        </button>
+      ) : null}
+
+      <button
+        type="button"
+        disabled={!canDeclareStop || isSubmitting}
+        onClick={() => submitSpecialAction('DeclareStop')}
+        className="btn-secondary"
+      >
+        Stop (31+)
+      </button>
+
+      <button
+        type="button"
+        disabled={!canOfferDouble || isSubmitting}
+        onClick={() => submitSpecialAction('OfferDouble')}
+        className="btn-secondary"
+      >
+        Offer {nextMultiplierLabel} ({nextMultiplier}x)
+      </button>
+    </div>
+  );
+
+  return (
+    <TableShell
+      title="Bura"
+      modeLabel={getModeLabel(publicView)}
+      roundLabel={`Round #${publicView.handNumber} · First to ${publicView.targetMatchScore}`}
+      trumpSuit={null}
+      hudRight={hudRight}
+      statusState={statusState}
+      onLeave={leaveTable}
+      topSeat={renderOpponentSeat(slotFor('top'))}
+      leftSeat={renderOpponentSeat(slotFor('left'))}
+      rightSeat={renderOpponentSeat(slotFor('right'))}
+      feltContent={feltContent}
+      overlays={overlays}
+      viewerSeat={viewerSeatContent}
+      handContent={handContent}
+      actionControls={actionControls}
+    />
   );
 }

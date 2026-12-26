@@ -205,4 +205,202 @@ public sealed class BuraRulesAndScoringTests
         first.Should().Be(second);
         first.GetHashCode().Should().Be(second.GetHashCode());
     }
+
+    [Fact]
+    public void BuraAction_Play_FourAndFiveCards_CanonicalizesOrderForRecordEquality()
+    {
+        var a = Card.Standard(Suit.Spades, Rank.Ace);
+        var b = Card.Standard(Suit.Clubs, Rank.Six);
+        var c = Card.Standard(Suit.Hearts, Rank.Ten);
+        var d = Card.Standard(Suit.Diamonds, Rank.Queen);
+        var e = Card.Standard(Suit.Hearts, Rank.Seven);
+
+        var four1 = BuraAction.Play(a, b, c, d);
+        var four2 = BuraAction.Play(d, c, a, b);
+        four1.Should().Be(four2);
+        four1.GetHashCode().Should().Be(four2.GetHashCode());
+        four1.GetCards().Should().HaveCount(4);
+
+        var five1 = BuraAction.Play(a, b, c, d, e);
+        var five2 = BuraAction.Play(e, d, c, b, a);
+        five1.Should().Be(five2);
+        five1.GetHashCode().Should().Be(five2.GetHashCode());
+        five1.GetCards().Should().HaveCount(5);
+
+        var actSix = () => BuraAction.Play(a, b, c, d, e, Card.Standard(Suit.Spades, Rank.Six));
+        actSix.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void PlayBeats_FourAndFiveCards_UsesOrderIndependentBijection()
+    {
+        var trump = Suit.Diamonds;
+
+        // 4-card play: scrambled order beats all four.
+        BuraCardRules.PlayBeats(
+            [
+                Card.Standard(Suit.Diamonds, Rank.Six),
+                Card.Standard(Suit.Hearts, Rank.Ace),
+                Card.Standard(Suit.Clubs, Rank.Ten),
+                Card.Standard(Suit.Spades, Rank.King),
+            ],
+            [
+                Card.Standard(Suit.Spades, Rank.Queen),
+                Card.Standard(Suit.Clubs, Rank.King),
+                Card.Standard(Suit.Hearts, Rank.Ten),
+                Card.Standard(Suit.Clubs, Rank.Ace),
+            ],
+            trump).Should().BeTrue();
+
+        // 4-card play: one card cannot be beaten.
+        BuraCardRules.PlayBeats(
+            [
+                Card.Standard(Suit.Hearts, Rank.Ace),
+                Card.Standard(Suit.Hearts, Rank.Ten),
+                Card.Standard(Suit.Hearts, Rank.King),
+                Card.Standard(Suit.Clubs, Rank.Six),
+            ],
+            [
+                Card.Standard(Suit.Hearts, Rank.Queen),
+                Card.Standard(Suit.Hearts, Rank.Jack),
+                Card.Standard(Suit.Hearts, Rank.Nine),
+                Card.Standard(Suit.Clubs, Rank.Seven),
+            ],
+            trump).Should().BeFalse();
+
+        // 5-card play: scrambled order beats all five.
+        BuraCardRules.PlayBeats(
+            [
+                Card.Standard(Suit.Diamonds, Rank.Seven),
+                Card.Standard(Suit.Hearts, Rank.Ace),
+                Card.Standard(Suit.Clubs, Rank.Ace),
+                Card.Standard(Suit.Spades, Rank.Ace),
+                Card.Standard(Suit.Diamonds, Rank.Six),
+            ],
+            [
+                Card.Standard(Suit.Clubs, Rank.Ten),
+                Card.Standard(Suit.Spades, Rank.Ten),
+                Card.Standard(Suit.Hearts, Rank.Ten),
+                Card.Standard(Suit.Clubs, Rank.King),
+                Card.Standard(Suit.Hearts, Rank.King),
+            ],
+            trump).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ClassifyLeadCombination_RecognizesFourAndFiveCardCombinations()
+    {
+        var trump = Suit.Spades;
+
+        BuraCardRules.ClassifyLeadCombination(
+            [
+                Card.Standard(Suit.Hearts, Rank.Ten),
+                Card.Standard(Suit.Clubs, Rank.Ten),
+                Card.Standard(Suit.Diamonds, Rank.Ten),
+                Card.Standard(Suit.Spades, Rank.Ten),
+            ],
+            trump).Should().Be(BuraCombinationType.FourOfAKind);
+
+        BuraCardRules.ClassifyLeadCombination(
+            [
+                Card.Standard(Suit.Hearts, Rank.Six),
+                Card.Standard(Suit.Hearts, Rank.Seven),
+                Card.Standard(Suit.Hearts, Rank.Eight),
+                Card.Standard(Suit.Hearts, Rank.Nine),
+            ],
+            trump).Should().Be(BuraCombinationType.Molodka);
+
+        BuraCardRules.ClassifyLeadCombination(
+            [
+                Card.Standard(Suit.Hearts, Rank.Six),
+                Card.Standard(Suit.Hearts, Rank.Seven),
+                Card.Standard(Suit.Hearts, Rank.Eight),
+                Card.Standard(Suit.Hearts, Rank.Nine),
+                Card.Standard(Suit.Hearts, Rank.Jack),
+            ],
+            trump).Should().Be(BuraCombinationType.Molodka);
+
+        BuraCardRules.ClassifyLeadCombination(
+            [
+                Card.Standard(Suit.Spades, Rank.Six),
+                Card.Standard(Suit.Spades, Rank.Seven),
+                Card.Standard(Suit.Spades, Rank.Eight),
+                Card.Standard(Suit.Spades, Rank.Nine),
+            ],
+            trump).Should().Be(BuraCombinationType.Bura);
+
+        BuraCardRules.ClassifyLeadCombination(
+            [
+                Card.Standard(Suit.Spades, Rank.Six),
+                Card.Standard(Suit.Spades, Rank.Seven),
+                Card.Standard(Suit.Spades, Rank.Eight),
+                Card.Standard(Suit.Spades, Rank.Nine),
+                Card.Standard(Suit.Spades, Rank.Jack),
+            ],
+            trump).Should().Be(BuraCombinationType.Bura);
+
+        // Invalid 4- and 5-card mixes.
+        BuraCardRules.ClassifyLeadCombination(
+            [
+                Card.Standard(Suit.Hearts, Rank.Six),
+                Card.Standard(Suit.Hearts, Rank.Seven),
+                Card.Standard(Suit.Hearts, Rank.Eight),
+                Card.Standard(Suit.Clubs, Rank.Nine),
+            ],
+            trump).Should().BeNull();
+
+        BuraCardRules.ClassifyLeadCombination(
+            [
+                Card.Standard(Suit.Hearts, Rank.Six),
+                Card.Standard(Suit.Hearts, Rank.Seven),
+                Card.Standard(Suit.Hearts, Rank.Eight),
+                Card.Standard(Suit.Hearts, Rank.Nine),
+                Card.Standard(Suit.Clubs, Rank.Ten),
+            ],
+            trump).Should().BeNull();
+    }
+
+    [Fact]
+    public void IsBuraHand_RespectsHandSize()
+    {
+        var trump = Suit.Spades;
+        Card[] fiveTrumps =
+        [
+            Card.Standard(Suit.Spades, Rank.Six),
+            Card.Standard(Suit.Spades, Rank.Seven),
+            Card.Standard(Suit.Spades, Rank.Eight),
+            Card.Standard(Suit.Spades, Rank.Nine),
+            Card.Standard(Suit.Spades, Rank.Jack),
+        ];
+
+        BuraCardRules.IsBuraHand(fiveTrumps, trump, handSize: 5).Should().BeTrue();
+        BuraCardRules.IsBuraHand(fiveTrumps.Take(3).ToArray(), trump, handSize: 5).Should().BeFalse();
+        BuraCardRules.IsBuraHand(fiveTrumps.Take(4).ToArray(), trump, handSize: 5).Should().BeFalse();
+        BuraCardRules.IsBuraHand(fiveTrumps.Take(3).ToArray(), trump).Should().BeTrue();
+    }
+
+    [Fact]
+    public void GenerateLegalPlays_FiveCardHand_IncludesFourAndFiveCardCombinationsAndFollows()
+    {
+        var trump = Suit.Spades;
+        Card[] fiveTrumps =
+        [
+            Card.Standard(Suit.Spades, Rank.Six),
+            Card.Standard(Suit.Spades, Rank.Seven),
+            Card.Standard(Suit.Spades, Rank.Eight),
+            Card.Standard(Suit.Spades, Rank.Nine),
+            Card.Standard(Suit.Spades, Rank.Jack),
+        ];
+
+        var leads = BuraCardRules.GenerateLegalLeadCardPlays(fiveTrumps, trump);
+        // All non-empty subsets of 5 same-suit cards: 2^5 - 1 = 31.
+        leads.Should().HaveCount(31);
+        leads.Should().Contain(BuraAction.Play(fiveTrumps));
+
+        var followsFour = BuraCardRules.GenerateLegalFollowCardPlays(fiveTrumps, 4);
+        followsFour.Should().HaveCount(5);
+
+        var followsFive = BuraCardRules.GenerateLegalFollowCardPlays(fiveTrumps, 5);
+        followsFive.Should().ContainSingle().Which.Should().Be(BuraAction.Play(fiveTrumps));
+    }
 }

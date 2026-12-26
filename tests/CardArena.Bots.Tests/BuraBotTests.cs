@@ -192,7 +192,87 @@ public sealed class BuraBotTests
         action.Should().Be(BuraAction.Play(Card.Standard(Suit.Hearts, Rank.Ace)));
     }
 
-    private static GameSetup CreateSetup(int seatCount, bool isTeamMode, BotDifficulty difficulty)
+    [Theory]
+    [InlineData(BotDifficulty.Easy)]
+    [InlineData(BotDifficulty.Medium)]
+    [InlineData(BotDifficulty.Hard)]
+    public async Task Bots_FiveCardBura_NeverReturnIllegalAction_Across100PlusRandomizedHands(BotDifficulty difficulty)
+    {
+        const int handCount = 102; // 34 each of 1v1, 3-player, 2v2 co-op.
+
+        for (var i = 0; i < handCount; i++)
+        {
+            var mode = i % 3;
+            var (seatCount, isTeamMode) = mode switch
+            {
+                0 => (2, false),
+                1 => (3, false),
+                _ => (4, true),
+            };
+
+            var rng = new SeededRandomSource(5000 + ((int)difficulty * 10000) + i);
+            var state = _engine.CreateInitialState(CreateSetup(seatCount, isTeamMode, difficulty, handSize: 5), rng);
+            var steps = 0;
+
+            while (!_engine.IsGameOver(state))
+            {
+                steps++;
+                steps.Should().BeLessThan(200, "5-card hand {0} in mode {1} should terminate without deadlock", i, mode);
+
+                var seat = state.ActiveSeatIndex!.Value;
+                var view = _engine.ProjectView(state, seat);
+
+                var action = await _bot.ChooseActionAsync(view, difficulty, rng);
+
+                view.LegalActions.Should().Contain(
+                    action,
+                    "bot ({0}) must only choose from legal actions in 5-card Bura",
+                    difficulty);
+
+                var transition = _engine.ApplyAction(state, seat, action, rng);
+                transition.IsValid.Should().BeTrue(
+                    "bot action {0} must be accepted by engine in 5-card Bura (error: {1})",
+                    action,
+                    transition.ErrorMessage);
+
+                state = transition.NewState;
+            }
+        }
+    }
+
+    [Fact]
+    public async Task HardBot_FiveCard2v2_StaysWithin300msBudgetPerMove()
+    {
+        var rng = new SeededRandomSource(12345);
+        var state = _engine.CreateInitialState(CreateSetup(4, true, BotDifficulty.Hard, handSize: 5), rng);
+        var stopwatch = new Stopwatch();
+        var moves = 0;
+
+        while (!_engine.IsGameOver(state) && moves < 60)
+        {
+            var seat = state.ActiveSeatIndex!.Value;
+            var view = _engine.ProjectView(state, seat);
+
+            stopwatch.Restart();
+            var action = await _bot.ChooseActionAsync(view, BotDifficulty.Hard, rng);
+            stopwatch.Stop();
+
+            stopwatch.ElapsedMilliseconds.Should().BeLessThanOrEqualTo(300);
+
+            var transition = _engine.ApplyAction(state, seat, action, rng);
+            transition.IsValid.Should().BeTrue();
+            state = transition.NewState;
+            moves++;
+        }
+
+        moves.Should().BeGreaterThan(0);
+    }
+
+    private static GameSetup CreateSetup(
+        int seatCount,
+        bool isTeamMode,
+        BotDifficulty difficulty,
+        int handSize = 3)
     {
         var seats = Enumerable.Range(0, seatCount)
             .Select(i => new Seat(i, null, $"Bot {i}", IsBot: true, BotDifficulty: difficulty))
@@ -202,7 +282,8 @@ public sealed class BuraBotTests
             TableId: Guid.NewGuid(),
             GameType: GameType.Bura,
             Seats: SeatLayout.Create(seats, isTeamMode),
-            BaseStake: 1m);
+            BaseStake: 1m,
+            Options: new Dictionary<string, string> { [BuraEngine.HandSizeOption] = handSize.ToString() });
     }
 
     private sealed class SeededRandomSource(int seed) : IRandomSource

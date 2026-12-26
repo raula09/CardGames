@@ -56,4 +56,5 @@ public sealed record BuraGameState(
     int? WinningSeatIndex,
     Team? WinningTeam,
     bool IsDraw,
-    int LastHandAwardedRounds = 0);
+    int LastHandAwardedRounds = 0,
+    int HandSize = 3);

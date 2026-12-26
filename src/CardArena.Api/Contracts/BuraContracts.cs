@@ -11,12 +11,14 @@ namespace CardArena.Api.Contracts;
 /// <param name="BaseStake">Base stake per hand in decimal currency units.</param>
 /// <param name="TargetMatchScore">Target match score (default 11 rounds).</param>
 /// <param name="PlayerName">Display name for the human seat.</param>
+/// <param name="HandSize">Number of cards dealt per hand (3 or 5).</param>
 public sealed record CreateBuraTableRequest(
     string Mode = "1v1",
     BotDifficulty BotDifficulty = BotDifficulty.Medium,
     decimal BaseStake = 10m,
     int TargetMatchScore = 11,
-    string PlayerName = "You");
+    string PlayerName = "You",
+    int HandSize = 3);
 
 /// <summary>Serializable card DTO submitted by clients when playing cards.</summary>
 /// <param name="Suit">Standard card suit.</param>

@@ -10,7 +10,15 @@ namespace CardArena.Engines.Bura;
 /// </summary>
 public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
 {
-    private const int HandSize = 3;
+    /// <summary>Default hand size for traditional Bura.</summary>
+    public const int DefaultHandSize = 3;
+
+    /// <summary>Alternate hand size for 5-card Bura.</summary>
+    public const int FiveCardHandSize = 5;
+
+    /// <summary>Option key controlling the dealt hand size (3 or 5).</summary>
+    public const string HandSizeOption = "HandSize";
+
     private const int DefaultTargetMatchScore = 1;
     private const int DefaultMaxStakeMultiplier = 6;
     private const string TargetMatchScoreOption = "TargetMatchScore";
@@ -39,6 +47,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
 
         var targetMatchScore = ParseIntOption(setup.Options, TargetMatchScoreOption, DefaultTargetMatchScore, min: 1, max: int.MaxValue);
         var maxStakeMultiplier = ParseIntOption(setup.Options, MaxStakeMultiplierOption, DefaultMaxStakeMultiplier, min: 1, max: DefaultMaxStakeMultiplier);
+        var handSize = ParseHandSizeOption(setup.Options);
 
         var matchScoresBySeat = CreateZeroSeatScores(setup.Seats.Count);
         IReadOnlyDictionary<Team, int>? matchScoresByTeam = setup.Seats.IsTeamMode ? CreateZeroTeamScores() : null;
@@ -49,6 +58,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
             baseStake: setup.BaseStake,
             targetMatchScore: targetMatchScore,
             maxStakeMultiplier: maxStakeMultiplier,
+            handSize: handSize,
             handNumber: 1,
             version: 0,
             leaderSeatIndex: 0,
@@ -180,7 +190,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
     {
         var actions = new List<BuraAction>(BuraCardRules.GenerateLegalLeadCardPlays(hand, state.TrumpSuit));
 
-        if (BuraCardRules.IsBuraHand(hand, state.TrumpSuit))
+        if (BuraCardRules.IsBuraHand(hand, state.TrumpSuit, state.HandSize))
         {
             actions.Add(BuraAction.DeclareBura());
         }
@@ -464,7 +474,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
 
         events.Add(new BuraTrickCompletedEvent(winningSeat, winnerTeam, Array.AsReadOnly(trickCards), trickPoints));
 
-        var (refilledHands, remainingDeck) = RefillHands(updatedHands, state.Deck, state.Seats, winningSeat);
+        var (refilledHands, remainingDeck) = RefillHands(updatedHands, state.Deck, state.Seats, winningSeat, state.HandSize);
         var isTrumpStillInDeck = remainingDeck.Count > 0;
 
         var postTrickState = state with
@@ -578,6 +588,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
             baseStake: state.BaseStake,
             targetMatchScore: state.TargetMatchScore,
             maxStakeMultiplier: state.MaxStakeMultiplier,
+            handSize: state.HandSize,
             handNumber: state.HandNumber + 1,
             version: nextVersion,
             leaderSeatIndex: nextLeader,
@@ -607,6 +618,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
         decimal baseStake,
         int targetMatchScore,
         int maxStakeMultiplier,
+        int handSize,
         int handNumber,
         long version,
         int leaderSeatIndex,
@@ -621,7 +633,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
 
         for (var seatIndex = 0; seatIndex < seats.Count; seatIndex++)
         {
-            hands[seatIndex] = deck.Draw(HandSize);
+            hands[seatIndex] = deck.Draw(handSize);
         }
 
         var remainingCards = deck.RemainingCards.ToArray();
@@ -662,7 +674,8 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
             WinningSeatIndex: null,
             WinningTeam: null,
             IsDraw: false,
-            LastHandAwardedRounds: 0);
+            LastHandAwardedRounds: 0,
+            HandSize: handSize);
     }
 
     private static BuraPublicView BuildPublicView(BuraGameState state)
@@ -713,7 +726,8 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
             WinningSeatIndex: state.WinningSeatIndex,
             WinningTeam: state.WinningTeam,
             IsDraw: state.IsDraw,
-            LastHandAwardedRounds: state.LastHandAwardedRounds);
+            LastHandAwardedRounds: state.LastHandAwardedRounds,
+            HandSize: state.HandSize);
     }
 
     private static IReadOnlyList<int> BuildDoubleResponders(SeatLayout seats, int offererSeatIndex)
@@ -814,7 +828,8 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
         IReadOnlyDictionary<int, IReadOnlyList<Card>> currentHands,
         IReadOnlyList<Card> currentDeck,
         SeatLayout seats,
-        int startSeatIndex)
+        int startSeatIndex,
+        int handSize)
     {
         if (currentDeck.Count == 0)
         {
@@ -837,7 +852,7 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
 
             for (var i = 0; i < seats.Count && deckIndex < currentDeck.Count; i++)
             {
-                if (hands[seatIndex].Count < HandSize)
+                if (hands[seatIndex].Count < handSize)
                 {
                     hands[seatIndex].Add(currentDeck[deckIndex++]);
                     dealtAny = true;
@@ -911,6 +926,18 @@ public sealed class BuraEngine : IGameEngine<BuraGameState, BuraAction>
                 seatIndex,
                 $"Seat index must be in the range 0..{state.Seats.Count - 1}.");
         }
+    }
+
+    private static int ParseHandSizeOption(IReadOnlyDictionary<string, string>? options)
+    {
+        var handSize = ParseIntOption(options, HandSizeOption, DefaultHandSize, min: DefaultHandSize, max: FiveCardHandSize);
+
+        if (handSize is not (DefaultHandSize or FiveCardHandSize))
+        {
+            throw new ArgumentException($"Option '{HandSizeOption}' must be either {DefaultHandSize} or {FiveCardHandSize}, but got '{handSize}'.");
+        }
+
+        return handSize;
     }
 
     private static int ParseIntOption(

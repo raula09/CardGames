@@ -501,6 +501,132 @@ public sealed class BuraEngineTests
         publicView.TryGetProperty("handPointsBySeat", out _).Should().BeTrue();
         publicView.TryGetProperty("currentStake", out _).Should().BeTrue();
         publicView.TryGetProperty("stakeMultiplier", out _).Should().BeTrue();
+        publicView.TryGetProperty("handSize", out _).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(2, false, 26)]
+    [InlineData(3, false, 21)]
+    [InlineData(4, true, 16)]
+    public void CreateInitialState_FiveCardHand_SetsExpectedDeckAndHandCounts(
+        int seatCount,
+        bool isTeamMode,
+        int expectedDeckCount)
+    {
+        var options = new Dictionary<string, string> { [BuraEngine.HandSizeOption] = "5" };
+        var setup = CreateSetup(seatCount, isTeamMode, options: options);
+        var state = _engine.CreateInitialState(setup, new SeededRandomSource(42));
+
+        state.HandSize.Should().Be(5);
+        state.Deck.Should().HaveCount(expectedDeckCount);
+        state.Hands.Values.Should().OnlyContain(hand => hand.Count == 5);
+
+        var pub = (BuraPublicView)_engine.ProjectView(state, 0).PublicView;
+        pub.HandSize.Should().Be(5);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("2")]
+    [InlineData("4")]
+    [InlineData("6")]
+    [InlineData("abc")]
+    public void CreateInitialState_InvalidHandSizeOption_Throws(string rawHandSize)
+    {
+        var options = new Dictionary<string, string> { [BuraEngine.HandSizeOption] = rawHandSize };
+        var setup = CreateSetup(2, false, options: options);
+
+        var act = () => _engine.CreateInitialState(setup, new SeededRandomSource(1));
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    public void FiveCardBura_RefillsToFiveAndRequiresFiveTrumpsForDeclareBura()
+    {
+        var options = new Dictionary<string, string> { [BuraEngine.HandSizeOption] = "5" };
+        var baseState = _engine.CreateInitialState(CreateSetup(2, false, options: options), new SeededRandomSource(7));
+        var trump = Suit.Hearts;
+
+        Card[] fourTrumpsOneOff =
+        [
+            Card.Standard(Suit.Hearts, Rank.Six),
+            Card.Standard(Suit.Hearts, Rank.Seven),
+            Card.Standard(Suit.Hearts, Rank.Eight),
+            Card.Standard(Suit.Hearts, Rank.Nine),
+            Card.Standard(Suit.Clubs, Rank.Six),
+        ];
+
+        var fourTrumpState = baseState with
+        {
+            TrumpSuit = trump,
+            Hands = new Dictionary<int, IReadOnlyList<Card>>
+            {
+                [0] = fourTrumpsOneOff,
+                [1] = baseState.Hands[1],
+            }.AsReadOnly(),
+        };
+
+        _engine.GetLegalActions(fourTrumpState, 0).Should().NotContain(BuraAction.DeclareBura());
+
+        Card[] fiveTrumps =
+        [
+            Card.Standard(Suit.Hearts, Rank.Six),
+            Card.Standard(Suit.Hearts, Rank.Seven),
+            Card.Standard(Suit.Hearts, Rank.Eight),
+            Card.Standard(Suit.Hearts, Rank.Nine),
+            Card.Standard(Suit.Hearts, Rank.Jack),
+        ];
+
+        var fiveTrumpState = baseState with
+        {
+            TrumpSuit = trump,
+            Hands = new Dictionary<int, IReadOnlyList<Card>>
+            {
+                [0] = fiveTrumps,
+                [1] = baseState.Hands[1],
+            }.AsReadOnly(),
+        };
+
+        _engine.GetLegalActions(fiveTrumpState, 0).Should().Contain(BuraAction.DeclareBura());
+
+        var buraResult = _engine.ApplyAction(fiveTrumpState, 0, BuraAction.DeclareBura(), new SeededRandomSource(1));
+        buraResult.IsValid.Should().BeTrue();
+        buraResult.NewState.LastHandEndReason.Should().Be(BuraHandEndReason.BuraDeclared);
+
+        // Verify refill back to 5 cards after a 2-card trick.
+        var rng = new SeededRandomSource(2);
+        var leadCards = new[] { fourTrumpsOneOff[0], fourTrumpsOneOff[1] };
+        var followCards = baseState.Hands[1].Take(2).ToArray();
+        var afterLead = _engine.ApplyAction(fourTrumpState, 0, BuraAction.Play(leadCards), rng);
+        afterLead.IsValid.Should().BeTrue();
+        var afterFollow = _engine.ApplyAction(afterLead.NewState, 1, BuraAction.Play(followCards), rng);
+        afterFollow.IsValid.Should().BeTrue();
+        afterFollow.NewState.Hands[0].Should().HaveCount(5);
+        afterFollow.NewState.Hands[1].Should().HaveCount(5);
+    }
+
+    [Fact]
+    public void FiveCardBura_MultiHandMatch_PreservesHandSize()
+    {
+        var options = new Dictionary<string, string>
+        {
+            [BuraEngine.HandSizeOption] = "5",
+            ["TargetMatchScore"] = "2",
+        };
+        var rng = new SeededRandomSource(11);
+        var state = _engine.CreateInitialState(CreateSetup(2, false, options: options), rng);
+
+        var readyToStop = state with
+        {
+            HandPointsBySeat = new Dictionary<int, int> { [0] = 31, [1] = 0 }.AsReadOnly(),
+        };
+
+        var afterHand1 = _engine.ApplyAction(readyToStop, 0, BuraAction.DeclareStop(), rng);
+        afterHand1.IsValid.Should().BeTrue();
+        afterHand1.NewState.HandNumber.Should().Be(2);
+        afterHand1.NewState.HandSize.Should().Be(5);
+        afterHand1.NewState.Hands.Values.Should().OnlyContain(hand => hand.Count == 5);
+        afterHand1.NewState.Deck.Should().HaveCount(26);
     }
 
     private sealed class TestPublicViewJsonConverter : JsonConverter<IGamePublicView>

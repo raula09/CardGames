@@ -19,10 +19,10 @@ public enum BuraPhase
 /// <summary>The kind of action a player can take in Bura.</summary>
 public enum BuraActionKind
 {
-    /// <summary>Play 1, 2, or 3 cards into the current trick.</summary>
+    /// <summary>Play 1 to 5 cards into the current trick.</summary>
     PlayCards,
 
-    /// <summary>Declare Bura (3 trump cards in hand on lead) to immediately win the hand.</summary>
+    /// <summary>Declare Bura (all cards in hand are trumps on lead) to immediately win the hand.</summary>
     DeclareBura,
 
     /// <summary>Declare Stop (claim at least 31 points) on lead to end the hand.</summary>
@@ -53,7 +53,10 @@ public enum BuraCombinationType
     /// <summary>Three cards of the same rank.</summary>
     ThreeOfAKind,
 
-    /// <summary>Three trump cards (Bura).</summary>
+    /// <summary>Four cards of the same rank.</summary>
+    FourOfAKind,
+
+    /// <summary>Full hand of trump cards (Bura).</summary>
     Bura,
 }
 

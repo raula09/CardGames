@@ -18,3 +18,5 @@ apps/web/dist/
 # OS / Editor
 .DS_Store
 .idea/
+
+.assets/

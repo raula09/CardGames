@@ -64,6 +64,14 @@ public sealed class BuraTableService(
             throw new ArgumentOutOfRangeException(nameof(request), request.BotDifficulty, "Unsupported bot difficulty.");
         }
 
+        if (request.HandSize is not (BuraEngine.DefaultHandSize or BuraEngine.FiveCardHandSize))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(request),
+                request.HandSize,
+                $"HandSize must be either {BuraEngine.DefaultHandSize} or {BuraEngine.FiveCardHandSize}.");
+        }
+
         var (seatCount, isTeamMode) = ParseMode(request.Mode);
         var playerName = string.IsNullOrWhiteSpace(request.PlayerName) ? "You" : request.PlayerName.Trim();
 
@@ -82,6 +90,7 @@ public sealed class BuraTableService(
         var options = new Dictionary<string, string>
         {
             ["TargetMatchScore"] = request.TargetMatchScore.ToString(),
+            [BuraEngine.HandSizeOption] = request.HandSize.ToString(),
         };
 
         var setup = new GameSetup(
@@ -100,10 +109,11 @@ public sealed class BuraTableService(
         var initialView = engine.ProjectView(initialState, 0);
 
         logger.LogInformation(
-            "Created Bura table. TableId={TableId} GameType={GameType} Mode={Mode} BotDifficulty={BotDifficulty} UserId={UserId}",
+            "Created Bura table. TableId={TableId} GameType={GameType} Mode={Mode} HandSize={HandSize} BotDifficulty={BotDifficulty} UserId={UserId}",
             tableId,
             GameType.Bura,
             request.Mode,
+            request.HandSize,
             request.BotDifficulty,
             connectionId);
 
@@ -444,9 +454,9 @@ public sealed class BuraTableService(
         switch (request.Kind)
         {
             case BuraActionKind.PlayCards:
-                if (request.Cards is null || request.Cards.Count is < 1 or > 3)
+                if (request.Cards is null || request.Cards.Count is < 1 or > 5)
                 {
-                    error = "PlayCards requires between 1 and 3 cards.";
+                    error = "PlayCards requires between 1 and 5 cards.";
                     return false;
                 }
 

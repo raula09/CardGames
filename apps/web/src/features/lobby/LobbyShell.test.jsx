@@ -8,6 +8,7 @@ import {
   useConnectionStore,
 } from '../table/store/useConnectionStore.js';
 import { useBuraTableStore } from '../table/store/useBuraTableStore.js';
+import { useNavigationStore } from '../navigation/useNavigationStore.js';
 
 /**
  * Builds a fresh QueryClient per test so cached health data never leaks between tests.
@@ -78,12 +79,24 @@ describe('LobbyShell', () => {
       isSubmitting: false,
       error: null,
     });
+    useNavigationStore.setState({
+      activePreviewGame: null,
+      activeScreen: 'lobby',
+      joinedRoomCode: null,
+      shouldFocusCreateRoom: false,
+    });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     resetActiveConnection();
+    useNavigationStore.setState({
+      activePreviewGame: null,
+      activeScreen: 'home',
+      joinedRoomCode: null,
+      shouldFocusCreateRoom: false,
+    });
   });
 
   it('renders the header, games list, and default disconnected state', async () => {
@@ -202,6 +215,23 @@ describe('LobbyShell', () => {
     );
   });
 
+  it('opens the Georgian Joker preview table from the Joker card', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(HEALTHY_BODY))));
+
+    renderLobby();
+
+    // The Joker card keeps its Coming soon badge and gains a secondary preview action.
+    expect(screen.getByText('Georgian Joker')).toBeInTheDocument();
+    expect(screen.getAllByText('Coming soon')).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Table' }));
+
+    expect(useNavigationStore.getState().activePreviewGame).toBe('joker');
+
+    useNavigationStore.getState().closePreviewGame();
+    expect(useNavigationStore.getState().activePreviewGame).toBeNull();
+  });
+
   it('treats a non-OK /health response as unreachable', async () => {
     vi.stubGlobal(
       'fetch',
@@ -216,5 +246,154 @@ describe('LobbyShell', () => {
       { timeout: 3000 },
     );
     expect(screen.getByTestId('health-timestamp')).toHaveTextContent(/503/);
+  });
+
+  it('filters the room list by game and by open seats', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(HEALTHY_BODY))));
+
+    renderLobby();
+
+    const rooms = screen.getByTestId('lobby-rooms');
+    expect(rooms).toBeInTheDocument();
+
+    // All four sample rooms are listed.
+    for (const code of ['TBL-402', 'TBL-118', 'TBL-705', 'TBL-909']) {
+      expect(screen.getByTestId(`room-${code}`)).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByTestId('filter-game-bura'));
+
+    expect(screen.getByTestId('room-TBL-118')).toBeInTheDocument();
+    expect(screen.getByTestId('room-TBL-909')).toBeInTheDocument();
+    expect(screen.queryByTestId('room-TBL-402')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('room-TBL-705')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('filter-game-all'));
+    fireEvent.click(screen.getByTestId('filter-status-open'));
+
+    // TBL-909 is full (2/2), so only the three open rooms survive the status filter.
+    expect(screen.queryByTestId('room-TBL-909')).not.toBeInTheDocument();
+    expect(screen.getByTestId('room-TBL-402')).toBeInTheDocument();
+    expect(screen.getByTestId('filter-status-open')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('toggles the viewer ready state and copies the invite link', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(HEALTHY_BODY))));
+
+    renderLobby();
+
+    const ready = screen.getByTestId('room-ready-toggle');
+    expect(ready).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('room-seat-0-ready')).toHaveTextContent('Not Ready');
+
+    fireEvent.click(ready);
+
+    expect(screen.getByTestId('room-ready-toggle')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('room-seat-0-ready')).toHaveTextContent('Ready');
+
+    fireEvent.click(screen.getByTestId('room-ready-toggle'));
+    expect(screen.getByTestId('room-ready-toggle')).toHaveAttribute('aria-pressed', 'false');
+
+    const invite = screen.getByLabelText('Invite link');
+    expect(invite).toHaveValue('https://cardarena.local/join/TBL-402');
+
+    // No clipboard in jsdom: the button must still flip to Copied without throwing.
+    fireEvent.click(screen.getByTestId('room-copy-link'));
+    await waitFor(() =>
+      expect(screen.getByTestId('room-copy-link')).toHaveTextContent('Copied'),
+    );
+  });
+
+  it('creates a local room, selects it, and honours a joined room code', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(HEALTHY_BODY))));
+
+    useNavigationStore.setState({ joinedRoomCode: 'TBL-321' });
+
+    renderLobby();
+
+    const detail = screen.getByTestId('room-detail');
+    expect(detail).toHaveTextContent('TBL-321');
+    expect(screen.getByTestId('room-TBL-321')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('room-open-seat-0')).toHaveTextContent('Open seat');
+
+    fireEvent.click(screen.getByTestId('create-room'));
+
+    const created = screen
+      .getAllByRole('button', { name: /TBL-\d{3}/ })
+      .find((button) => button.getAttribute('aria-pressed') === 'true');
+
+    expect(created).toBeDefined();
+    expect(created).not.toHaveAttribute('data-testid', 'room-TBL-321');
+  });
+
+  it('starts a preview table from a non-Bura room', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(HEALTHY_BODY))));
+
+    renderLobby();
+
+    fireEvent.click(screen.getByTestId('room-TBL-402'));
+    fireEvent.click(screen.getByTestId('room-start-match'));
+
+    expect(useNavigationStore.getState().activePreviewGame).toBe('joker');
+  });
+
+  it('creates a 5-card Bura table when 5 Cards is selected', () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(HEALTHY_BODY))));
+    const createTable = vi.fn(() => Promise.resolve());
+    useBuraTableStore.setState({ createTable });
+
+    renderLobby();
+
+    fireEvent.change(screen.getByLabelText('Bura hand size'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Play Bura' }));
+
+    expect(createTable).toHaveBeenCalledWith({
+      mode: '1v1',
+      handSize: 5,
+      botDifficulty: 'Medium',
+      playerName: 'You',
+    });
+  });
+});
+
+describe('LobbyShell embedded', () => {
+  beforeEach(() => {
+    resetActiveConnection();
+    useConnectionStore.setState({
+      status: 'disconnected',
+      connectionId: null,
+      lastPong: null,
+      error: null,
+    });
+    useNavigationStore.setState({
+      activePreviewGame: null,
+      activeScreen: 'lobby',
+      joinedRoomCode: null,
+      shouldFocusCreateRoom: false,
+    });
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse(HEALTHY_BODY))));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    resetActiveConnection();
+  });
+
+  it('omits the duplicate brand header when embedded under the lounge nav', () => {
+    const queryClient = createTestQueryClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <LobbyShell embedded />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole('heading', { name: 'CardArena' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Real-Time Multiplayer Card Platform')).not.toBeInTheDocument();
+
+    // The room list and the rest of the lobby still render.
+    expect(screen.getByTestId('lobby-rooms')).toBeInTheDocument();
+    expect(screen.getByTestId('connection-status')).toHaveTextContent('Disconnected');
   });
 });

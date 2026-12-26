@@ -10,12 +10,15 @@
  * @property {BuraCard | null} [card1] First card for PlayCards.
  * @property {BuraCard | null} [card2] Second card for PlayCards.
  * @property {BuraCard | null} [card3] Third card for PlayCards.
+ * @property {BuraCard | null} [card4] Fourth card for PlayCards.
+ * @property {BuraCard | null} [card5] Fifth card for PlayCards.
  */
 
 /**
  * @typedef {Object} BuraTableOptions
  * @property {'1v1' | '3p' | '2v2'} mode Table mode.
  * @property {'Easy' | 'Medium' | 'Hard'} botDifficulty AI bot difficulty.
+ * @property {3 | 5} handSize Cards dealt per hand (3 or 5).
  * @property {number} baseStake Base stake per hand.
  * @property {number} targetMatchScore Target match score (1 for single hand).
  * @property {string} playerName Display name for the human seat.
@@ -61,6 +64,12 @@ function getActionCards(action) {
   }
   if (action.card3) {
     cards.push(action.card3);
+  }
+  if (action.card4) {
+    cards.push(action.card4);
+  }
+  if (action.card5) {
+    cards.push(action.card5);
   }
 
   return cards;
@@ -160,6 +169,7 @@ function applyIfNewerView(currentView, incomingView) {
 const DEFAULT_OPTIONS = /** @type {BuraTableOptions} */ ({
   mode: '1v1',
   botDifficulty: 'Medium',
+  handSize: 3,
   baseStake: 10,
   targetMatchScore: 11,
   playerName: 'You',
@@ -252,7 +262,7 @@ export const useBuraTableStore = create((set, get) => ({
   },
 
   /**
-   * Toggles a card in the player's current selection (up to 3 cards).
+   * Toggles a card in the player's current selection (up to the table's hand size).
    *
    * @param {BuraCard} card Card clicked by the player.
    */
@@ -268,7 +278,9 @@ export const useBuraTableStore = create((set, get) => ({
         };
       }
 
-      if (state.selectedCards.length >= 3) {
+      const maxSelection = state.view?.publicView?.handSize ?? 3;
+
+      if (state.selectedCards.length >= maxSelection) {
         return state;
       }
 

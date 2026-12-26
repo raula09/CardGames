@@ -426,4 +426,59 @@ describe('BuraTable', () => {
     // Sanity: the viewer's own plate is inside the dock, not the felt.
     expect(container.querySelectorAll('.seat-plate.is-ally')).toHaveLength(2);
   });
+
+  it('supports selecting and submitting a 5-card play in 5-card Bura', () => {
+    const submitSpy = vi.fn(() => Promise.resolve());
+    const fiveCards = [
+      { suit: 'Spades', rank: 'Six' },
+      { suit: 'Spades', rank: 'Seven' },
+      { suit: 'Spades', rank: 'Eight' },
+      { suit: 'Spades', rank: 'Nine' },
+      { suit: 'Spades', rank: 'Jack' },
+    ];
+
+    useBuraTableStore.setState({
+      submitPlaySelected: submitSpy,
+      view: buildMockView({
+        hand: fiveCards,
+        legalActions: [
+          {
+            kind: 'PlayCards',
+            card1: fiveCards[0],
+            card2: fiveCards[1],
+            card3: fiveCards[2],
+            card4: fiveCards[3],
+            card5: fiveCards[4],
+          },
+          { kind: 'DeclareBura' },
+        ],
+        publicView: {
+          handSize: 5,
+          deckRemainingCount: 26,
+          handCountsBySeat: { 0: 5, 1: 5 },
+        },
+      }),
+    });
+
+    render(<BuraTable />);
+
+    expect(screen.getByText('1v1 · 5-Card')).toBeInTheDocument();
+    expect(screen.getByLabelText('Your hand')).toHaveAttribute('data-count', '5');
+    expect(screen.getAllByLabelText('Face-down card')).toHaveLength(5);
+
+    const playButton = screen.getByRole('button', { name: 'Play Selected' });
+    expect(playButton).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText('Six of Spades (trump)'));
+    fireEvent.click(screen.getByLabelText('Seven of Spades (trump)'));
+    fireEvent.click(screen.getByLabelText('Eight of Spades (trump)'));
+    fireEvent.click(screen.getByLabelText('Nine of Spades (trump)'));
+    expect(playButton).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText('Jack of Spades (trump)'));
+    expect(playButton).toBeEnabled();
+
+    fireEvent.click(playButton);
+    expect(submitSpy).toHaveBeenCalledTimes(1);
+  });
 });

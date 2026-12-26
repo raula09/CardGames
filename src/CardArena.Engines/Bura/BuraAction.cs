@@ -5,14 +5,16 @@ namespace CardArena.Engines.Bura;
 /// <summary>
 /// An immutable action in Bura. For <see cref="BuraActionKind.PlayCards"/>, played cards are
 /// stored canonically sorted by <see cref="Suit"/> then <see cref="Rank"/> in
-/// <see cref="Card1"/>, <see cref="Card2"/>, and <see cref="Card3"/> so record equality works
+/// <see cref="Card1"/> through <see cref="Card5"/> so record equality works
 /// reliably regardless of selection order.
 /// </summary>
 public sealed record BuraAction(
     BuraActionKind Kind,
     Card? Card1 = null,
     Card? Card2 = null,
-    Card? Card3 = null)
+    Card? Card3 = null,
+    Card? Card4 = null,
+    Card? Card5 = null)
 {
     private static readonly BuraAction DeclareBuraInstance = new(BuraActionKind.DeclareBura);
     private static readonly BuraAction DeclareStopInstance = new(BuraActionKind.DeclareStop);
@@ -38,25 +40,35 @@ public sealed record BuraAction(
             return [Card1, Card2];
         }
 
-        return [Card1, Card2, Card3];
+        if (Card4 is null)
+        {
+            return [Card1, Card2, Card3];
+        }
+
+        if (Card5 is null)
+        {
+            return [Card1, Card2, Card3, Card4];
+        }
+
+        return [Card1, Card2, Card3, Card4, Card5];
     }
 
-    /// <summary>Creates a canonical <see cref="BuraActionKind.PlayCards"/> action for 1 to 3 cards.</summary>
+    /// <summary>Creates a canonical <see cref="BuraActionKind.PlayCards"/> action for 1 to 5 cards.</summary>
     public static BuraAction Play(params Card[] cards)
         => Play((IReadOnlyList<Card>)cards);
 
-    /// <summary>Creates a canonical <see cref="BuraActionKind.PlayCards"/> action for 1 to 3 cards.</summary>
+    /// <summary>Creates a canonical <see cref="BuraActionKind.PlayCards"/> action for 1 to 5 cards.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="cards"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// The card count is outside <c>1..3</c>, or any card is <c>null</c>, a joker, or duplicated.
+    /// The card count is outside <c>1..5</c>, or any card is <c>null</c>, a joker, or duplicated.
     /// </exception>
     public static BuraAction Play(IReadOnlyList<Card> cards)
     {
         ArgumentNullException.ThrowIfNull(cards);
 
-        if (cards.Count is < 1 or > 3)
+        if (cards.Count is < 1 or > 5)
         {
-            throw new ArgumentException("A Bura play must contain between 1 and 3 cards.", nameof(cards));
+            throw new ArgumentException("A Bura play must contain between 1 and 5 cards.", nameof(cards));
         }
 
         var buffer = new Card[cards.Count];
@@ -87,7 +99,9 @@ public sealed record BuraAction(
         {
             1 => new BuraAction(BuraActionKind.PlayCards, buffer[0]),
             2 => new BuraAction(BuraActionKind.PlayCards, buffer[0], buffer[1]),
-            _ => new BuraAction(BuraActionKind.PlayCards, buffer[0], buffer[1], buffer[2]),
+            3 => new BuraAction(BuraActionKind.PlayCards, buffer[0], buffer[1], buffer[2]),
+            4 => new BuraAction(BuraActionKind.PlayCards, buffer[0], buffer[1], buffer[2], buffer[3]),
+            _ => new BuraAction(BuraActionKind.PlayCards, buffer[0], buffer[1], buffer[2], buffer[3], buffer[4]),
         };
     }
 
