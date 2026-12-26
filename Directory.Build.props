@@ -1,0 +1,12 @@
+<Project>
+
+  <PropertyGroup>
+    <!--
+      .NET 10 SDK ships without SDK-level PrunePackageData for the ASP.NET Core shared framework,
+      which makes restore/build fail with NETSDK1226 for web projects. The pruned-package metadata
+      is only an optimization, so allow the SDK to continue without it.
+    -->
+    <AllowMissingPrunePackageData>true</AllowMissingPrunePackageData>
+  </PropertyGroup>
+
+</Project>

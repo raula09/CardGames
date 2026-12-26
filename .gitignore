@@ -1,0 +1,20 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+
+# Node / Vite
+node_modules/
+apps/web/dist/
+.vite/
+*.local
+
+# Environment
+.env
+
+# OS / Editor
+.DS_Store
+.idea/

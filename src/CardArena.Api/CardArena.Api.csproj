@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\CardArena.Core\CardArena.Core.csproj" />
+    <ProjectReference Include="..\CardArena.Engines\CardArena.Engines.csproj" />
+    <ProjectReference Include="..\CardArena.Bots\CardArena.Bots.csproj" />
+    <ProjectReference Include="..\CardArena.Ledger\CardArena.Ledger.csproj" />
+    <ProjectReference Include="..\CardArena.Infrastructure\CardArena.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
